@@ -18,13 +18,17 @@ from core import (
 
 @dataclass(frozen=True)
 class OptionSpec:
+    """Describes one configurable field shown in the interactive menu."""
+
     attr: str
     title: str
     help_text: str
     kind: str  # bool | int | float | str | list | path
 
 
+# Each entry maps 1:1 to a WgetConfig attribute and drives prompts in _config_menu.
 OPTIONS: list[OptionSpec] = [
+    # --- Recursion / scope ---
     OptionSpec("mirror", "Modo espejo", "Equivale a un clon bastante completo: activa recursión, timestamping e intenta reproducir el sitio.", "bool"),
     OptionSpec("convert_links", "Convertir enlaces", "Reescribe enlaces locales para que el sitio descargado funcione sin conexión.", "bool"),
     OptionSpec("page_requisites", "Descargar recursos de página", "Baja CSS, imágenes y otros recursos necesarios para mostrar la página.", "bool"),
@@ -38,13 +42,27 @@ OPTIONS: list[OptionSpec] = [
     OptionSpec("accept", "Extensiones aceptadas", "Lista separada por comas. Ejemplo: html,css,png,jpg,pdf", "list"),
     OptionSpec("reject", "Extensiones rechazadas", "Lista separada por comas. Ejemplo: zip,exe,mp4", "list"),
     OptionSpec("cut_dirs", "Cut dirs", "Elimina N segmentos iniciales de ruta al guardar archivos.", "int"),
+    # --- HTTP / auth ---
     OptionSpec("user_agent", "User-Agent", "Cadena que wget enviará en la cabecera User-Agent.", "str"),
+    OptionSpec("referer", "Referer", "Cabecera Referer enviada con cada petición. Algunos sitios la exigen.", "str"),
+    OptionSpec("headers", "Cabeceras HTTP", "Lista separada por comas. Formato: Nombre: valor. Ejemplo: Authorization: Bearer TOKEN", "list"),
+    OptionSpec("load_cookies", "Cargar cookies", "Ruta a un archivo de cookies en formato Netscape/Mozilla.", "path"),
+    OptionSpec("save_cookies", "Guardar cookies", "Ruta donde wget guardará las cookies recibidas.", "path"),
+    # --- Throttling / retries ---
     OptionSpec("timeout", "Timeout", "Tiempo máximo de espera por conexión o respuesta, en segundos.", "int"),
     OptionSpec("tries", "Reintentos", "Número máximo de intentos antes de fallar.", "int"),
     OptionSpec("wait", "Espera entre solicitudes", "Pausa en segundos entre descargas.", "float"),
     OptionSpec("random_wait", "Espera aleatoria", "Introduce variación aleatoria en los tiempos de espera.", "bool"),
     OptionSpec("limit_rate", "Límite de velocidad", "Ejemplo: 200k, 2m, 1.5m.", "str"),
+    # --- Output layout ---
+    OptionSpec("backup_converted", "Backup al convertir enlaces", "Conserva una copia .orig de cada archivo antes de reescribir enlaces.", "bool"),
+    OptionSpec("adjust_extension", "Ajustar extensión", "Añade .html a páginas guardadas sin extensión para abrirlas offline.", "bool"),
+    OptionSpec("no_host_directories", "Sin carpeta por host", "No crea subcarpetas con el nombre del dominio; aplana la estructura.", "bool"),
+    OptionSpec("ignore_case", "Ignorar mayúsculas", "Hace que accept/reject no distingan mayúsculas de minúsculas.", "bool"),
+    # --- Compliance / TLS / logging ---
+    OptionSpec("ignore_robots", "Ignorar robots.txt", "No respeta las reglas de robots.txt del sitio (usa con responsabilidad).", "bool"),
     OptionSpec("no_check_certificate", "Ignorar certificado SSL", "Útil cuando el certificado del sitio es inválido o autofirmado.", "bool"),
+    OptionSpec("verbose", "Modo verbose", "Muestra más detalle en la salida de wget.", "bool"),
     OptionSpec("output_dir", "Directorio de descarga", "Ruta donde se guardará el sitio. Por defecto: ~/Downloads", "path"),
 ]
 
@@ -98,6 +116,7 @@ def _prompt_list(text: str, default: list[str]) -> list[str]:
 
 
 def _show_config(cfg: WgetConfig) -> None:
+    """Print a human-readable snapshot of every supported option."""
     print("\nConfiguración actual:")
     print(f"URL: {cfg.url}")
     print(f"Directorio: {cfg.output_dir}")
@@ -115,21 +134,33 @@ def _show_config(cfg: WgetConfig) -> None:
     print(f"Rechazar: {', '.join(cfg.reject) if cfg.reject else '(ninguno)'}")
     print(f"Cut dirs: {cfg.cut_dirs}")
     print(f"User-Agent: {cfg.user_agent or '(default)'}")
+    print(f"Referer: {cfg.referer or '(default)'}")
+    print(f"Cabeceras: {', '.join(cfg.headers) if cfg.headers else '(ninguna)'}")
+    print(f"Cargar cookies: {cfg.load_cookies or '(no)'}")
+    print(f"Guardar cookies: {cfg.save_cookies or '(no)'}")
     print(f"Timeout: {cfg.timeout}")
     print(f"Reintentos: {cfg.tries}")
     print(f"Espera: {cfg.wait}")
     print(f"Espera aleatoria: {cfg.random_wait}")
     print(f"Límite de velocidad: {cfg.limit_rate or '(sin límite)'}")
+    print(f"Backup al convertir: {cfg.backup_converted}")
+    print(f"Ajustar extensión: {cfg.adjust_extension}")
+    print(f"Sin carpeta por host: {cfg.no_host_directories}")
+    print(f"Ignorar mayúsculas: {cfg.ignore_case}")
+    print(f"Ignorar robots.txt: {cfg.ignore_robots}")
     print(f"SSL sin verificar: {cfg.no_check_certificate}")
+    print(f"Verbose: {cfg.verbose}")
     print()
 
 
 def _edit_option(cfg: WgetConfig, spec: OptionSpec) -> None:
+    """Prompt for a single option and write the result back onto cfg."""
     current = getattr(cfg, spec.attr)
 
     print(f"\n{spec.title}")
     print(spec.help_text)
 
+    # Dispatch by type so each prompt validates input appropriately.
     if spec.kind == "bool":
         setattr(cfg, spec.attr, _prompt_yes_no("Valor", bool(current)))
         return
@@ -147,8 +178,9 @@ def _edit_option(cfg: WgetConfig, spec: OptionSpec) -> None:
         return
 
     if spec.kind == "path":
-        raw = _prompt("Valor", str(current))
-        setattr(cfg, spec.attr, raw or current)
+        raw = _prompt("Valor", str(current) if current else "")
+        # Empty input keeps the previous path (or clears optional paths).
+        setattr(cfg, spec.attr, raw or current or None)
         return
 
     raw = _prompt("Valor", "" if current is None else str(current))
@@ -156,6 +188,7 @@ def _edit_option(cfg: WgetConfig, spec: OptionSpec) -> None:
 
 
 def _config_menu(cfg: WgetConfig) -> None:
+    """Interactive loop: pick an option number, edit it, repeat until back."""
     while True:
         print("\n=== CONFIGURACIÓN ===")
         for i, spec in enumerate(OPTIONS, start=1):
@@ -188,6 +221,7 @@ def _build_default_profile(url: str) -> WgetConfig:
 
 
 def _run_current_config(cfg: WgetConfig) -> None:
+    """Preview the wget command, ask for confirmation, then run it."""
     try:
         cmd = build_wget_command(cfg)
     except Exception as e:
@@ -220,6 +254,7 @@ def main() -> int:
     print("WGET SITE DOWNLOADER")
     print("=====================\n")
 
+    # URL is required before any download or profile work can proceed.
     while True:
         url = input("Introduce la URL del sitio: ").strip()
         try:
@@ -277,6 +312,7 @@ def main() -> int:
             path = _prompt("Ruta del perfil JSON", "wget_profile.json")
             try:
                 loaded = load_profile(path)
+                # Profiles may omit URL; keep the one already entered in this session.
                 if not loaded.url:
                     loaded.url = cfg.url
                 cfg = loaded

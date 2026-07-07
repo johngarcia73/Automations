@@ -15,6 +15,7 @@ class WgetConfig:
     url: str = ""
     output_dir: str = "~/Downloads"
 
+    # Recursion / mirroring
     mirror: bool = True
     recursive: bool = False
     convert_links: bool = True
@@ -32,14 +33,29 @@ class WgetConfig:
     reject: list[str] = field(default_factory=list)
     cut_dirs: int | None = None
 
+    # HTTP behaviour
     user_agent: str | None = None
     timeout: int | None = None
     tries: int | None = None
     wait: float | None = None
     random_wait: bool = False
     limit_rate: str | None = None
+    referer: str | None = None
+    headers: list[str] = field(default_factory=list)  # "Name: value" pairs
+    load_cookies: str | None = None
+    save_cookies: str | None = None
 
+    # Output layout / link conversion
+    backup_converted: bool = False
+    adjust_extension: bool = False
+    no_host_directories: bool = False
+    ignore_case: bool = False
+
+    # Compliance / TLS
+    ignore_robots: bool = False
     no_check_certificate: bool = False
+
+    verbose: bool = False
     extra_args: list[str] = field(default_factory=list)
 
     @classmethod
@@ -78,6 +94,7 @@ def ensure_wget_installed() -> None:
 
 
 def _add_list_arg(cmd: list[str], flag: str, values: list[str]) -> None:
+    """Append a comma-separated wget flag when the list has at least one value."""
     clean = [v.strip() for v in values if v.strip()]
     if clean:
         cmd.extend([flag, ",".join(clean)])
@@ -90,6 +107,7 @@ def build_wget_command(cfg: WgetConfig) -> list[str]:
 
     cmd: list[str] = ["wget"]
 
+    # Mirror mode bundles recursion + timestamping; otherwise pick flags individually.
     if cfg.mirror:
         cmd.append("--mirror")
     else:
@@ -119,8 +137,28 @@ def build_wget_command(cfg: WgetConfig) -> list[str]:
     if cfg.cut_dirs is not None:
         cmd.extend(["--cut-dirs", str(cfg.cut_dirs)])
 
+    if cfg.backup_converted:
+        cmd.append("--backup-converted")
+    if cfg.adjust_extension:
+        cmd.append("--adjust-extension")
+    if cfg.no_host_directories:
+        cmd.append("--no-host-directories")
+    if cfg.ignore_case:
+        cmd.append("--ignore-case")
+
     if cfg.user_agent:
         cmd.extend(["--user-agent", cfg.user_agent])
+    if cfg.referer:
+        cmd.extend(["--referer", cfg.referer])
+    for header in cfg.headers:
+        header = header.strip()
+        if header:
+            cmd.extend(["--header", header])
+    if cfg.load_cookies:
+        cmd.extend(["--load-cookies", cfg.load_cookies])
+    if cfg.save_cookies:
+        cmd.extend(["--save-cookies", cfg.save_cookies])
+
     if cfg.timeout is not None:
         cmd.extend(["--timeout", str(cfg.timeout)])
     if cfg.tries is not None:
@@ -132,8 +170,13 @@ def build_wget_command(cfg: WgetConfig) -> list[str]:
     if cfg.limit_rate:
         cmd.extend(["--limit-rate", cfg.limit_rate])
 
+    if cfg.ignore_robots:
+        cmd.extend(["--execute", "robots=off"])
     if cfg.no_check_certificate:
         cmd.append("--no-check-certificate")
+
+    if cfg.verbose:
+        cmd.append("--verbose")
 
     output_dir = Path(os.path.expanduser(cfg.output_dir)).expanduser()
     cmd.extend(["--directory-prefix", str(output_dir)])
